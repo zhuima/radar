@@ -165,7 +165,7 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
           <AlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>
             Secret values are sensitive. Reveal carefully — anyone who can see your
-            screen will see the plaintext.
+            screen will see the plaintext.{masked && ' Access is logged. Editing loads all values.'}
           </span>
         </div>
       )}

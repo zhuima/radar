@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { isFetchError } from '../../types/fetch-error'
+import { isFetchError, isUserTokenRequiredError } from '../../types/fetch-error'
 
 type SecretRef = { namespace: string; name: string; uid: string; resourceVersion: string }
 type Scope = { key: string } | { all: true }
@@ -45,7 +45,8 @@ export function useSecretReveal() {
     } catch (e) {
       if (!controller.signal.aborted) {
         const status = isFetchError(e) ? e.status : undefined
-        setError(status === 429 ? 'Too many requests. Wait a moment and try again.'
+        setError(status === 401 || isUserTokenRequiredError(e) ? 'Sign in again to reveal Secret values.'
+          : status === 429 ? 'Too many requests. Wait a moment and try again.'
           : status === 409 ? 'This Secret changed. Refresh before revealing values.'
           : status === 403 ? 'You do not have permission to reveal this Secret.'
           : 'Could not load Secret values. Refresh and try again.')

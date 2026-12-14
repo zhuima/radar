@@ -82,6 +82,9 @@ func (s *Server) handleRevealPodEnvironment(w http.ResponseWriter, r *http.Reque
 	auditDetails.Container = request.Container
 	auditDetails.Variable = request.Variable
 	auditDetails.Outcome = "denied"
+	if !s.allowSecretReveal(w, r, &auditDetails) {
+		return
+	}
 	if !s.requireConnected(w) {
 		auditDetails.Outcome = "unavailable"
 		return

@@ -84,6 +84,11 @@ func TestSecretReveal(t *testing.T) {
 				check("alice", single, 200)
 			}
 			check("alice", all, 429)
+			envRead := env.authPost(t, "/api/pods/alpha/api/environment/reveal", "alice", "", `{"container":"api","variable":"PASSWORD"}`)
+			envRead.Body.Close()
+			if envRead.StatusCode != 429 {
+				t.Fatalf("pod environment reveal did not share the limit: %d", envRead.StatusCode)
+			}
 			seedSecretReader(env, "carol", []string{"alpha"}, "alpha")
 			check("carol", all, 200)
 			logged := output.String()

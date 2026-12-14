@@ -440,6 +440,14 @@ func TestLiveSecretsTellATokenlessPersonTheyNeedAToken(t *testing.T) {
 			t.Errorf("%s: %d %+v, want 403 user_token_required", path, resp.StatusCode, body)
 		}
 	}
+	resp := env.authPost(t, "/api/secrets/alpha/a1/reveal", "alice", "", `{"uid":"id","resourceVersion":"7","key":"password"}`)
+	defer resp.Body.Close()
+	var rejection struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rejection); err != nil || resp.StatusCode != http.StatusForbidden || rejection.Reason != pkgauth.UserTokenRequiredReason {
+		t.Fatalf("tokenless reveal: %d %+v, %v", resp.StatusCode, rejection, err)
+	}
 	if got := api.recorded(); len(got) != 0 {
 		t.Fatalf("a tokenless person reached the API server: %+v", got)
 	}

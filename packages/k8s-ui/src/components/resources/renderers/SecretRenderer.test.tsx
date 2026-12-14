@@ -69,6 +69,8 @@ describe('SecretRenderer value copy', () => {
     expect(element.querySelector('pre')).toBeNull()
     await act(async () => button('Reveal').click())
     expect(element.querySelector('pre')?.textContent).toBe('current')
+    await act(async () => element.querySelector<HTMLButtonElement>('[aria-label="Copied value for password"]')!.click())
+    expect(reveal).toHaveBeenCalledTimes(2)
     await act(async () => button('Hide').click())
     expect(element.querySelector('pre')).toBeNull()
     expect(row.data.password).toBeNull()
@@ -77,7 +79,7 @@ describe('SecretRenderer value copy', () => {
     await act(async () => element.querySelector<HTMLButtonElement>('[aria-label="Copy value for other"]')!.click())
     await show({ ...row, metadata: { ...row.metadata, resourceVersion: '8' } })
     await act(async () => finish())
-    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledTimes(2)
   })
 
   it('keeps values hidden on a rate limit and retains other keys when editing', async () => {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/skyhook-io/radar/internal/auth"
 	"github.com/skyhook-io/radar/internal/k8s"
@@ -46,6 +48,25 @@ func (l *secretRevealLimits) allow(user string) bool {
 	return l.users[user].Allow()
 }
 
+// Apply the same budget to explicit reads from Secrets and Pod environment variables.
+func (s *Server) allowSecretReveal(w http.ResponseWriter, r *http.Request, audit *auth.AuditActionDetails) bool {
+	identity := ""
+	if user := auth.UserFromContext(r.Context()); user != nil {
+		if user.System || pkgauth.IsBackgroundUsername(user.Username) || user.Username == "" {
+			s.writeError(w, http.StatusForbidden, "Background identities cannot reveal Secret values")
+			return false
+		}
+		identity = user.Username
+	}
+	if !s.secretReveals.allow(identity) {
+		audit.Outcome = "rate-limited"
+		w.Header().Set("Retry-After", "6")
+		s.writeError(w, http.StatusTooManyRequests, "Too many Secret reveals. Wait before trying again.")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ns, name := chi.URLParam(r, "namespace"), chi.URLParam(r, "name")
@@ -66,13 +87,8 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 	if req.All {
 		audit.Source = "full"
 	}
-	identity := ""
-	if user := auth.UserFromContext(r.Context()); user != nil {
-		if user.System || pkgauth.IsBackgroundUsername(user.Username) || user.Username == "" {
-			s.writeError(w, http.StatusForbidden, "Background identities cannot reveal Secret values")
-			return
-		}
-		identity = user.Username
+	if !s.allowSecretReveal(w, r, &audit) {
+		return
 	}
 	if !s.requireConnectedOrSyncing(w, r) {
 		audit.Outcome = "unavailable"
@@ -105,31 +121,32 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.secretReveals.allow(identity) {
-		audit.Outcome = "rate-limited"
-		w.Header().Set("Retry-After", "6")
-		s.writeError(w, http.StatusTooManyRequests, "Too many Secret reveals. Wait before trying again.")
-		return
-	}
 	// Always reauthorize against Kubernetes as the requester. The informer
 	// alone cannot establish current access or detect a recent rotation.
 	var secret *corev1.Secret
 	var err error
+	status := http.StatusInternalServerError
 	if live {
 		secret, err = k8s.GetSecretLive(r.Context(), ns, name)
-		if err != nil {
-			audit.Outcome = kubernetesReadOutcome(err)
-			s.writeLiveSecretGetError(w, err, ns, name)
-			return
-		}
 	} else {
-		var status int
-		secret, status, err = s.getLiveSecret(r, ns, name)
-		if err != nil {
-			audit.Outcome = kubernetesReadOutcome(err)
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		secret, status, err = s.getLiveSecret(r.WithContext(ctx), ns, name)
+	}
+	if err != nil {
+		audit.Outcome = kubernetesReadOutcome(err)
+		switch {
+		case k8s.IsUserTokenRequired(err.Error()):
+			audit.Outcome = "denied"
+			s.writeError(w, http.StatusForbidden, k8s.UserTokenRequiredMessage)
+		case apierrors.IsUnauthorized(err):
+			s.writeError(w, http.StatusUnauthorized, "Kubernetes authentication expired")
+		case live:
+			s.writeLiveSecretGetError(w, err, ns, name)
+		default:
 			s.writeError(w, status, "Unable to read Secret")
-			return
 		}
+		return
 	}
 	if readCache(conn) != cache {
 		audit.Outcome = "unavailable"
