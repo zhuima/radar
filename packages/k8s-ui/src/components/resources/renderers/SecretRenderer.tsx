@@ -60,6 +60,11 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
       })
       return
     }
+    const visible = revealed.get(key)
+    if (copyId && typeof visible === 'string') {
+      await copyValue(copyId, visible)
+      return
+    }
     const values = masked ? await load(data.metadata, { key }) : data.data
     if (!values) return
     const value = decodeBase64(values[key])
@@ -81,7 +86,7 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
 
   async function copyValue(copyId: string, decodedValue: string): Promise<void> {
     if (!await copyText(decodedValue)) {
-      showApiError("Couldn't copy the value", 'The browser blocked clipboard access.')
+      showApiError("Couldn't copy the value", "Reveal the value and click Copy again, or copy it manually.")
       return
     }
     setCopied(copyId)

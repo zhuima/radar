@@ -1701,6 +1701,7 @@ func advertisedFeatures() k8s.FeatureCapabilities {
 		HelmSourceIdentity:           true,
 		HelmInventory:                true,
 		SecretLiveRead:               true,
+		SecretReveal:                 true,
 		ClusterScopedPlaceholder:     true,
 		KueuePendingPosition:         true,
 		RayClusterPods:               true,

@@ -75,6 +75,7 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 		identity = user.Username
 	}
 	if !s.requireConnectedOrSyncing(w, r) {
+		audit.Outcome = "unavailable"
 		return
 	}
 	conn := k8s.BoundOrCurrent(r.Context())
@@ -92,12 +93,14 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if current != cache {
+		audit.Outcome = "unavailable"
 		s.writeCollectionFailure(w, "secrets", errReadHandlesChanged)
 		return
 	}
 	live := liveSecretRead(r, "secrets", "")
 	if !live {
 		if _, found := cache.CachedObject(k8score.Secrets, ns, name); !found {
+			audit.Outcome = "not-found"
 			s.writeError(w, http.StatusNotFound, "Secret unavailable. Refresh and try again.")
 			return
 		}
@@ -115,6 +118,7 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 	if live {
 		secret, err = k8s.GetSecretLive(r.Context(), ns, name)
 		if err != nil {
+			audit.Outcome = kubernetesReadOutcome(err)
 			s.writeLiveSecretGetError(w, err, ns, name)
 			return
 		}
@@ -122,11 +126,13 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 		var status int
 		secret, status, err = s.getLiveSecret(r, ns, name)
 		if err != nil {
+			audit.Outcome = kubernetesReadOutcome(err)
 			s.writeError(w, status, "Unable to read Secret")
 			return
 		}
 	}
 	if readCache(conn) != cache {
+		audit.Outcome = "unavailable"
 		s.writeCollectionFailure(w, "secrets", errReadHandlesChanged)
 		return
 	}

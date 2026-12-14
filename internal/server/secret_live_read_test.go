@@ -333,6 +333,11 @@ func TestLiveSecretsListHonorsTheNamespacePin(t *testing.T) {
 	if resp.StatusCode == http.StatusOK {
 		t.Fatal("served a Secret outside the pin")
 	}
+	reveal := env.authPost(t, "/api/secrets/beta/b1/reveal", "alice", "", `{"uid":"id","resourceVersion":"7","all":true}`)
+	reveal.Body.Close()
+	if reveal.StatusCode == http.StatusOK {
+		t.Fatal("revealed a Secret outside the namespace pin")
+	}
 	for _, req := range api.recorded() {
 		if strings.Contains(req.path, "/beta/") {
 			t.Fatalf("read outside the pin: %s", req.path)

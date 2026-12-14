@@ -94,7 +94,7 @@ func (s *Server) handleRevealPodEnvironment(w http.ResponseWriter, r *http.Reque
 	}
 	pod, err := client.CoreV1().Pods(namespace).Get(r.Context(), name, metav1.GetOptions{})
 	if err != nil {
-		auditDetails.Outcome = podEnvironmentReadOutcome(err)
+		auditDetails.Outcome = kubernetesReadOutcome(err)
 		s.writePodEnvironmentGetError(w, namespace, name, "Pod", err)
 		return
 	}
@@ -378,7 +378,7 @@ func (s *Server) writePodEnvironmentGetError(w http.ResponseWriter, namespace, n
 	}
 }
 
-func podEnvironmentReadOutcome(err error) string {
+func kubernetesReadOutcome(err error) string {
 	switch {
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 		return "denied"

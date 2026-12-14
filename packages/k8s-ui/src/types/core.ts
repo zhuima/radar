@@ -203,6 +203,7 @@ export interface FeatureCapabilities {
   helmInventory?: boolean
   /** With secretCollection 'disabled-by-policy', a signed-in person's Secrets list and Secret page are read live as them. */
   secretLiveRead?: boolean
+  secretReveal?: boolean
   datadogRightsizing?: boolean
   datadogAgentPresence?: boolean
   openobserveCollectorPresence?: boolean

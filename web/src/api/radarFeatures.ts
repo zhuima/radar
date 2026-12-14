@@ -112,6 +112,7 @@ export const RADAR_FEATURES = {
   helmInventory: { label: 'Helm releases without Secret access', flag: 'helmInventory', flagShippedWithEndpoint: true },
   // Never blocks a control: an older Radar answers a Secrets list with Secret
   // collection off by saying it doesn't collect them, and the list keeps that notice.
+  secretReveal: { label: 'Audited Secret reveals', flag: 'secretReveal', flagShippedWithEndpoint: true },
   secretLiveRead: { label: 'Secrets read as you when Radar does not collect them', flag: 'secretLiveRead', flagShippedWithEndpoint: true },
   agentSigninCheck: { label: 'Agent sign-in checks', flag: 'agentSigninCheck', flagShippedWithEndpoint: true },
   podFileUpload: { label: 'Pod file uploads', flag: 'podFileUpload', flagShippedWithEndpoint: true },

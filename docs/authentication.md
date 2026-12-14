@@ -672,6 +672,16 @@ When auth is enabled:
 - Write operations return **403** from K8s if RBAC denies them (shown as an error toast)
 - The **/api/auth/me** endpoint returns the current user info and whether auth is enabled
 
+### Reading Secret values
+
+In the resource API, Secret lists and details keep the keys in `data` with each value set to `null`. Clients must never submit these placeholders as an edit. A Secret update or apply containing a null data value is rejected. To intentionally set an empty value use an empty string.
+
+Reveal and Copy can request one key. **Reveal full YAML** and **Load all to edit** request all keys because the editor saves the complete manifest. Radar checks the caller's access and reads the current Secret through Kubernetes. A changed UID or resource version requires a refresh. The agent logs each request's identity, namespace, Secret name, scope and outcome without the values. Copying an already visible value happens locally.
+
+Clients can check `features.secretReveal` and use `POST /api/secrets/{namespace}/{name}/reveal` with the detail's `uid` and `resourceVersion`, plus either `key` or `all: true`. The response maps the requested keys to base64 strings. Each agent allows a burst of ten requests per user and replenishes one every six seconds. Without authentication, all callers share one limit and use Radar's existing Kubernetes identity.
+
+This controls access through Radar's resource views. It leaves Kubernetes RBAC and other permissions such as access to workload logs and terminals unchanged. In Cloud, update the embedded UI before rolling out the agent. Older agents can still return unmasked data.
+
 ## ServiceAccount RBAC
 
 When auth is enabled, Radar's ServiceAccount needs two additional permissions (added automatically by the Helm chart):

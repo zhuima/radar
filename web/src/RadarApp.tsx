@@ -26,8 +26,6 @@ import {
 } from "@tanstack/react-query";
 
 import App from "./App";
-import { SecretRevealProvider, type RevealSecret } from "@skyhook-io/k8s-ui";
-import { fetchJSON } from "./api/client";
 import { ThemeProvider } from "./context/ThemeContext";
 import {
   ToastProvider,
@@ -281,19 +279,6 @@ export function RadarApp({
     [radarVersion, onRequestRadarUpgrade],
   );
 
-  const revealSecret: RevealSecret = ({ namespace, name, uid, resourceVersion }, scope, signal) =>
-    fetchJSON<Record<string, string>>(
-      `/secrets/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/reveal`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid, resourceVersion, ...scope }),
-        cache: "no-store",
-        signal,
-      },
-      apiBase,
-    );
-
   const inner = (
     <ThemeProvider>
       <QueryClientProvider client={client}>
@@ -316,13 +301,11 @@ export function RadarApp({
                         forceRouterURLState={router === "memory"}
                         onFocusedRun={onInvestigationFocus}
                       >
-                        <SecretRevealProvider value={revealSecret}>
-                          <App
-                            manageDocumentTitle={manageDocumentTitle}
-                            documentTitleSuffix={documentTitleSuffix}
-                            onClusterLoadStateChange={onClusterLoadStateChange}
-                          />
-                        </SecretRevealProvider>
+                        <App
+                          manageDocumentTitle={manageDocumentTitle}
+                          documentTitleSuffix={documentTitleSuffix}
+                          onClusterLoadStateChange={onClusterLoadStateChange}
+                        />
                       </DiagnoseProvider>
                     </DiagnoseCustomizationProvider>
                   </TimelineRetentionNoteProvider>
