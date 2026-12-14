@@ -212,7 +212,7 @@ func TestLiveSecretsListAndGetAsThePerson(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&detail)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || detail.Resource.Name != "a1" || string(detail.Resource.Data["password"]) != "hunter2" {
+	if v, ok := detail.Resource.Data["password"]; resp.StatusCode != http.StatusOK || detail.Resource.Name != "a1" || !ok || v != nil {
 		t.Fatalf("get: %d %+v", resp.StatusCode, detail.Resource)
 	}
 	resp = env.authGet(t, "/api/ai/resources/secrets/alpha/a1", "alice", "")

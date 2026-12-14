@@ -9,6 +9,7 @@ import { ReflectorSummary, ReflectorSection, isReflectorMirror, reflectorEditNot
 import type { SecretCertificateInfo, CertificateInfo, Relationships, ResourceRef } from '../../../types'
 import { formatDuration } from '../resource-utils'
 import { cleanResourceForYaml } from '../../../utils/yaml'
+import { hasMaskedSecretData, secretRevisionKey, useSecretReveal } from '../../shared/SecretReveal'
 import { copyText } from '../../../utils/clipboard'
 import { isFetchError } from '../../../types/fetch-error'
 
@@ -30,8 +31,15 @@ function formatDate(dateStr: string): string {
   return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-export function SecretRenderer({ data, relationships, onNavigate, certificateInfo, resourceData, onSaveSecretValue, isSaving }: SecretRendererProps) {
-  const [revealed, setRevealed] = useState<Set<string>>(new Set())
+export function SecretRenderer(props: SecretRendererProps) {
+  return <SecretDetails key={secretRevisionKey(props.data)} {...props} />
+}
+
+function SecretDetails({ data, relationships, onNavigate, certificateInfo, resourceData, onSaveSecretValue, isSaving }: SecretRendererProps) {
+  const [revealed, setRevealed] = useState(new Map<string, string | null>())
+  const { load, busy, error } = useSecretReveal()
+  const masked = hasMaskedSecretData(data)
+  const [editData, setEditData] = useState<Record<string, string> | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(copyTimer.current), [])
@@ -43,16 +51,24 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
   const dataKeys = Object.keys(data.data || {})
   const isImmutable = data.immutable === true
 
-  function toggleReveal(key: string) {
-    setRevealed(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) {
+  async function readKey(key: string, copyId?: string) {
+    if (!copyId && revealed.has(key)) {
+      setRevealed(prev => {
+        const next = new Map(prev)
         next.delete(key)
-      } else {
-        next.add(key)
-      }
-      return next
-    })
+        return next
+      })
+      return
+    }
+    const values = masked ? await load(data.metadata, { key }) : data.data
+    if (!values) return
+    const value = decodeBase64(values[key])
+    if (copyId) {
+      if (value === null) showApiError('Cannot copy binary data', 'This key does not contain text.')
+      else await copyValue(copyId, value)
+      return
+    }
+    setRevealed(prev => new Map(prev).set(key, value))
   }
 
   function decodeBase64(value: string): string | null {
@@ -73,7 +89,13 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
     copyTimer.current = setTimeout(() => setCopied(null), 2000)
   }
 
-  function startEdit(key: string, decoded: string) {
+  async function startEdit(key: string, decoded: string) {
+    // This editor submits the entire manifest. Never save null placeholders.
+    if (masked) {
+      const values = await load(data.metadata, { all: true })
+      if (!values) return
+      setEditData(values)
+    }
     setEditingKey(key)
     setEditValue(decoded)
     setSaveError(null)
@@ -81,15 +103,16 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
 
   function cancelEdit() {
     setEditingKey(null)
+    setEditData(null)
     setEditValue('')
     setShowSaveConfirm(false)
     setSaveError(null)
   }
 
   const handleSave = useCallback(async (key: string, newValue: string) => {
-    if (!onSaveSecretValue || !resourceData) return
+    if (!onSaveSecretValue || !resourceData || (masked && !editData)) return
     const cleaned = cleanResourceForYaml(resourceData)
-    if (!cleaned.data) cleaned.data = {}
+    if (editData) cleaned.data = { ...editData }
     // btoa is byte-only; round-trip through encodeURIComponent/unescape so non-ASCII secret values survive base64 encoding.
     cleaned.data[key] = btoa(unescape(encodeURIComponent(newValue)))
     const yaml = yamlStringify(cleaned, { lineWidth: 0, indent: 2 })
@@ -97,6 +120,7 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
     try {
       await onSaveSecretValue(yaml)
       setEditingKey(null)
+      setEditData(null)
       setEditValue('')
       setShowSaveConfirm(false)
     } catch (error) {
@@ -104,7 +128,7 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
       setShowSaveConfirm(false)
       setSaveError(secretSaveErrorMessage(error))
     }
-  }, [onSaveSecretValue, resourceData])
+  }, [onSaveSecretValue, resourceData, masked, editData])
 
   // Auto-resize textarea
   useEffect(() => {
@@ -142,9 +166,10 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
       )}
 
       <Section title="Data" defaultExpanded contentClassName="">
-        <div className="space-y-2">
+        <div className="space-y-2 ph-no-capture">
+          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
           {dataKeys.map((key) => {
-            const decoded = decodeBase64(data.data[key])
+            const decoded = revealed.has(key) ? revealed.get(key) : masked ? undefined : decodeBase64(data.data[key])
             const isBinary = decoded === null
             // A refresh can rotate the value while a clipboard write is pending.
             const copyId = JSON.stringify([data.metadata?.uid, data.metadata?.resourceVersion, key])
@@ -161,16 +186,19 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
                   <div className="flex items-center gap-1 shrink-0">
                     {revealed.has(key) && !isBinary && !isEditing && canEdit && (
                       <button
-                        onClick={() => startEdit(key, decoded)}
+                        disabled={busy}
+                        onClick={() => startEdit(key, decoded!)}
                         className="p-1 text-theme-text-tertiary hover:text-blue-400 transition-colors"
-                        title="Edit value"
+                        title={masked ? 'Load all values to edit this key' : 'Edit value'}
                       >
                         <Pencil className="w-3.5 h-3.5" />
+                        {masked && <span className="text-xs">Load all to edit</span>}
                       </button>
                     )}
                     {!isBinary && !isEditing && (
                       <button
-                        onClick={() => copyValue(copyId, decoded)}
+                        disabled={busy}
+                        onClick={() => readKey(key, copyId)}
                         className="p-1 text-theme-text-tertiary hover:text-theme-text-primary transition-colors"
                         title={isCopied ? 'Copied' : 'Copy value'}
                         aria-label={isCopied ? `Copied value for ${key}` : `Copy value for ${key}`}
@@ -184,7 +212,8 @@ export function SecretRenderer({ data, relationships, onNavigate, certificateInf
                     )}
                     {!isEditing && (
                       <button
-                        onClick={() => toggleReveal(key)}
+                        disabled={busy}
+                        onClick={() => readKey(key)}
                         className="inline-flex items-center gap-1 text-xs text-theme-text-secondary hover:text-theme-text-primary px-1.5 py-0.5 rounded hover:bg-theme-elevated transition-colors"
                       >
                         {revealed.has(key) ? (

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { Download } from 'lucide-react'
 import { stringify as yamlStringify } from 'yaml'
+import { hasMaskedSecretData, secretRevisionKey, useSecretReveal } from './SecretReveal'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { CrossplaneYamlApplyNotice } from '../ui/CrossplaneOperationNotice'
 import { CodeViewer } from '../ui/CodeViewer'
@@ -182,7 +183,47 @@ export interface EditableYamlViewProps {
   onDownload?: (content: string, mime: string, filename: string) => void
 }
 
-export function EditableYamlView({
+export function EditableYamlView(props: EditableYamlViewProps) {
+  if (hasMaskedSecretData(props.data)) {
+    return <SecretYaml key={secretRevisionKey(props.data)} {...props} />
+  }
+  return <YamlView {...props} />
+}
+
+function SecretYaml(props: EditableYamlViewProps) {
+  const { load, busy, error } = useSecretReveal()
+  const [values, setValues] = useState<Record<string, string> | null>(null)
+  const masked = useMemo(() => resourceToYaml({
+    ...props.data,
+    data: Object.fromEntries(Object.keys(props.data.data).map(key => [key, '<hidden>'])),
+  }), [props.data])
+  const full = useMemo(() => ({ ...props.data, data: values }), [props.data, values])
+  return (
+    <div className="ph-no-capture flex h-full min-h-0 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-theme-border px-3 py-2 text-xs">
+        {values ? (
+          <button type="button" className="btn-brand rounded px-2 py-1" onClick={() => setValues(null)}>Hide values</button>
+        ) : (
+          <>
+            <button type="button" className="btn-brand rounded px-2 py-1" disabled={busy} onClick={async () => {
+              const result = await load(props.data.metadata, { all: true })
+              if (result) setValues(result)
+            }}>{busy ? 'Loading…' : 'Reveal full YAML'}</button>
+            <span>Loads all values and records access in the audit log.</span>
+          </>
+        )}
+        {error && <span role="alert" className="text-red-500">{error}</span>}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {values
+          ? <YamlView {...props} data={full} onSaved={() => { setValues(null); props.onSaved?.() }} />
+          : <pre className="p-3 text-xs text-theme-text-secondary">{masked}</pre>}
+      </div>
+    </div>
+  )
+}
+
+function YamlView({
   resource,
   data,
   onCopy,
@@ -199,6 +240,7 @@ export function EditableYamlView({
   onDuplicate,
   onDownload,
 }: EditableYamlViewProps) {
+  const sensitive = data?.kind === 'Secret' && data?.apiVersion === 'v1'
   const draftKey = `radar_yaml_draft:${resource.kind}/${resource.namespace}/${resource.name}`
   // Phones read YAML but don't start an edit or a duplicate: authoring YAML by
   // touch is error-prone. Not folded into readOnly, which would discard an edit
@@ -208,7 +250,7 @@ export function EditableYamlView({
   // Restore draft from sessionStorage (e.g., after session-expiry redirect).
   // All sessionStorage calls are wrapped in try-catch — storage can throw
   // QuotaExceededError or be blocked by browser security policies.
-  const savedDraft = useRef(readOnly ? null : safeSessionGet(draftKey))
+  const savedDraft = useRef(readOnly || sensitive ? null : safeSessionGet(draftKey))
   // Bumped by every apply and every change of review, so a refresh that lands
   // late never replaces the review that is on screen now.
   const reviewGeneration = useRef(0)
@@ -250,12 +292,12 @@ export function EditableYamlView({
       safeSessionRemove(draftKey)
       return
     }
-    if (isEditing && editedYaml) {
+    if (!sensitive && isEditing && editedYaml) {
       safeSessionSet(draftKey, editedYaml)
     } else {
       safeSessionRemove(draftKey)
     }
-  }, [isEditing, editedYaml, draftKey, readOnly])
+  }, [isEditing, editedYaml, draftKey, readOnly, sensitive])
 
   const handleDownload = useCallback(() => {
     const yaml = resourceToYaml(data)

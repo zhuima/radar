@@ -34,10 +34,9 @@ func liveSecretRead(r *http.Request, kind, group string) bool {
 	return informerKeyForKind(kind) == k8score.Secrets && (group == "" || k8s.TypedKindOwnsGroup(kind, group)) && k8s.LiveSecretReadAvailable(auth.UserFromContext(r.Context()))
 }
 
-// secretListItem keeps the names used by the Keys column. List responses
-// never need the values. Leave informer objects and the live certificate
-// reader's input alone.
-func secretListItem(secret *corev1.Secret) *corev1.Secret {
+// maskedSecret preserves key names for lists and details without changing
+// the source used for certificate parsing or informer reads.
+func maskedSecret(secret *corev1.Secret) *corev1.Secret {
 	row := *secret
 	row.StringData = nil
 	row.Data = make(map[string][]byte, len(secret.Data))
@@ -50,7 +49,7 @@ func secretListItem(secret *corev1.Secret) *corev1.Secret {
 func secretListItems(items []*corev1.Secret) []*corev1.Secret {
 	rows := make([]*corev1.Secret, len(items))
 	for i, item := range items {
-		rows[i] = secretListItem(item)
+		rows[i] = maskedSecret(item)
 	}
 	return rows
 }
@@ -170,7 +169,7 @@ func (s *Server) writeLiveSecret(w http.ResponseWriter, r *http.Request, conn *k
 	}
 	response := topology.ResourceWithRelationships{
 		RelatedFindings: issues.CachedStrimziEvidence(conn, secret, s.issueRelatedResourceAccess(r), func(c *ownership.Catalog) ownership.Access { return s.ownershipAccess(r, c) }),
-		Resource:        secret,
+		Resource:        maskedSecret(secret),
 		Relationships:   s.relationshipsFor(r, secret),
 		CertificateInfo: topology.ParseSecretCertificates(secret),
 	}
