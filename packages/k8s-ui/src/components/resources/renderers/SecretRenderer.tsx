@@ -271,6 +271,7 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
                       style={{ minHeight: '60px' }}
                       disabled={isSaving}
                     />
+                    <p className="mt-1 text-xs text-theme-text-secondary">If this Secret changes in the cluster, Radar clears your unsaved edit.</p>
                     {saveError && (
                       <div role="alert" className="mt-2">
                         <AlertBanner variant="error" title="Not saved" message={saveError.reason} />

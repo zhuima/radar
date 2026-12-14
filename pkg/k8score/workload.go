@@ -195,7 +195,7 @@ func rejectMaskedSecret(obj *unstructured.Unstructured, gvr schema.GroupVersionR
 	}
 	raw, present := obj.Object["data"]
 	if present && raw == nil {
-		return fmt.Errorf("invalid YAML: Secret data cannot be null. Use an explicit empty map to remove all keys")
+		return fmt.Errorf("invalid YAML: Secret data must be a map when present. Null is not allowed")
 	}
 	data, _ := raw.(map[string]any)
 	for _, value := range data {
