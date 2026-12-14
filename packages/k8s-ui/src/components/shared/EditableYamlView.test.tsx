@@ -356,3 +356,24 @@ it("requires a full reveal before editing Secret YAML and never stores a draft",
   expect(host.textContent).toContain("<hidden>");
   expect(host.textContent).not.toContain(btoa("test"));
 });
+
+it("prevents a newer review from overwriting a rotated Secret", async () => {
+  const secret = {
+    ...data, kind: "Secret", data: { password: null },
+    metadata: { ...data.metadata, uid: "db", resourceVersion: "4" },
+  };
+  const save = vi.fn();
+  act(() => root.render(
+    <SecretRevealProvider value={async () => ({ password: btoa("old") })}>
+      <EditableYamlView resource={{ ...resource, kind: "secrets" } as never}
+        data={secret} onCopy={vi.fn()} copied={false} onSave={save}
+        onPreview={async () => reviewed("5")} />
+    </SecretRevealProvider>
+  ));
+  await click(/Reveal full YAML/);
+  await click(/^Edit$/);
+  await click(/Review changes/);
+  expect(text()).toContain("Secret changed");
+  expect(text()).not.toContain("Apply reviewed changes");
+  expect(save).not.toHaveBeenCalled();
+});

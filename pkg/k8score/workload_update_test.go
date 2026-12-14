@@ -814,6 +814,9 @@ data:
 	if len(dyn.Actions()) != 0 {
 		t.Fatal("masked Secret reached Kubernetes")
 	}
+	if err := rejectMaskedSecret(&unstructured.Unstructured{Object: map[string]any{"data": nil}}, gvr); err == nil {
+		t.Fatal("allowed null Secret data")
+	}
 	empty := &unstructured.Unstructured{Object: map[string]any{"data": map[string]any{"password": ""}}}
 	if err := rejectMaskedSecret(empty, gvr); err != nil {
 		t.Fatal(err)

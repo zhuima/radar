@@ -65,6 +65,26 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
       await copyValue(copyId, visible)
       return
     }
+    if (masked && copyId && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      // Start writing during the click. Safari drops user activation across the fetch.
+      const content = load(data.metadata, { key }).then(values => {
+        if (!values) throw new Error('Reveal cancelled')
+        const text = decodeBase64(values[key])
+        if (text === null) {
+          showApiError('Cannot copy binary data', 'This key does not contain text.')
+          throw new Error('Binary data')
+        }
+        return new Blob([text], { type: 'text/plain' })
+      })
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })])
+        markCopied(copyId)
+      } catch {
+        // A denied clipboard write may reject before the reveal has finished.
+        if (await content.catch(() => null)) copyFailed()
+      }
+      return
+    }
     const values = masked ? await load(data.metadata, { key }) : data.data
     if (!values) return
     const value = decodeBase64(values[key])
@@ -85,10 +105,15 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
   }
 
   async function copyValue(copyId: string, decodedValue: string): Promise<void> {
-    if (!await copyText(decodedValue)) {
-      showApiError("Couldn't copy the value", "Reveal the value and click Copy again, or copy it manually.")
-      return
-    }
+    if (await copyText(decodedValue)) markCopied(copyId)
+    else copyFailed()
+  }
+
+  function copyFailed() {
+    showApiError("Couldn't copy the value", "Reveal the value and click Copy again, or copy it manually.")
+  }
+
+  function markCopied(copyId: string) {
     setCopied(copyId)
     clearTimeout(copyTimer.current)
     copyTimer.current = setTimeout(() => setCopied(null), 2000)
@@ -172,7 +197,7 @@ function SecretDetails({ data, relationships, onNavigate, certificateInfo, resou
 
       <Section title="Data" defaultExpanded contentClassName="">
         <div className="space-y-2 ph-no-capture">
-          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+          {error && <div role="alert"><AlertBanner variant="error" title="Cannot reveal Secret" message={error} /></div>}
           {dataKeys.map((key) => {
             const decoded = revealed.has(key) ? revealed.get(key) : masked ? undefined : decodeBase64(data.data[key])
             const isBinary = decoded === null

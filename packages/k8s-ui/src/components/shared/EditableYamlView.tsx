@@ -15,6 +15,7 @@ import { stringify as yamlStringify } from 'yaml'
 import { hasMaskedSecretData, secretRevisionKey, useSecretReveal } from './SecretReveal'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { CrossplaneYamlApplyNotice } from '../ui/CrossplaneOperationNotice'
+import { AlertBanner } from '../ui/drawer-components'
 import { CodeViewer } from '../ui/CodeViewer'
 import { YamlEditor } from '../ui/YamlEditor'
 import type { YamlSchemaLoader } from '../ui/YamlEditor'
@@ -193,6 +194,23 @@ export function EditableYamlView(props: EditableYamlViewProps) {
 function SecretYaml(props: EditableYamlViewProps) {
   const { load, busy, error } = useSecretReveal()
   const [values, setValues] = useState<Record<string, string> | null>(null)
+  const [changed, setChanged] = useState(false)
+  // A review may see a newer object than the one whose keys the editor
+  // loaded. Never let the preview advance our write precondition.
+  const revision = props.data.metadata.resourceVersion
+  const preview = props.onPreview
+  const save = props.onSave
+  const previewSecret: EditableYamlViewProps['onPreview'] = preview && (async request => {
+    const result = await preview(request)
+    const reviewed = result.documents[0]?.reviewedResourceVersion
+    if (reviewed !== undefined && reviewed !== revision) {
+      setChanged(true)
+      throw new Error('Secret changed after reveal')
+    }
+    return result
+  })
+  const saveSecret: EditableYamlViewProps['onSave'] = save && (request =>
+    save({ ...request, reviewedResourceVersion: revision }))
   const masked = useMemo(() => resourceToYaml({
     ...props.data,
     data: Object.fromEntries(Object.keys(props.data.data).map(key => [key, '<hidden>'])),
@@ -202,7 +220,10 @@ function SecretYaml(props: EditableYamlViewProps) {
     <div className="ph-no-capture flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-theme-border px-3 py-2 text-xs">
         {values ? (
-          <button type="button" className="btn-brand rounded px-2 py-1" onClick={() => setValues(null)}>Hide values</button>
+          <>
+            <button type="button" className="btn-brand rounded px-2 py-1" onClick={() => { setValues(null); setChanged(false) }}>Hide values</button>
+            <span>Hiding values, reloading or receiving a newer version discards unsaved edits.</span>
+          </>
         ) : (
           <>
             <button type="button" className="btn-brand rounded px-2 py-1" disabled={busy} onClick={async () => {
@@ -212,11 +233,12 @@ function SecretYaml(props: EditableYamlViewProps) {
             <span>Loads all values and records access in the audit log.</span>
           </>
         )}
-        {error && <span role="alert" className="text-red-500">{error}</span>}
+        {error && <div role="alert"><AlertBanner variant="error" title="Cannot reveal Secret" message={error} /></div>}
+        {changed && <div role="alert"><AlertBanner variant="error" title="Secret changed" message="Refresh before editing. The values you loaded are out of date." /></div>}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {values
-          ? <YamlView {...props} data={full} onSaved={() => { setValues(null); props.onSaved?.() }} />
+          ? <YamlView {...props} data={full} onPreview={previewSecret} onSave={saveSecret} onSaved={() => { setValues(null); props.onSaved?.() }} />
           : <pre className="p-3 text-xs text-theme-text-secondary">{masked}</pre>}
       </div>
     </div>

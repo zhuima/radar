@@ -55,6 +55,33 @@ describe('SecretRenderer value copy', () => {
     else Reflect.deleteProperty(navigator, 'clipboard')
   })
 
+  it('initiates a clipboard write during the click and resolves it after authorization', async () => {
+    let finish!: () => void
+    const reveal = vi.fn(() => new Promise<Record<string, string>>(resolve => {
+      finish = () => resolve({ password: btoa('current') })
+    }))
+    const row = { ...secret, metadata: { ...secret.metadata, uid: 'id' }, data: { password: null } }
+    class Item {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    }
+    const write = vi.fn(async ([item]: Item[]) => { await item.data['text/plain'] })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } })
+    vi.stubGlobal('ClipboardItem', Item)
+    try {
+      await act(async () => root.render(
+        <SecretRevealProvider value={reveal}><SecretRenderer data={row} /></SecretRevealProvider>
+      ))
+      act(() => button('Copy value').click())
+      expect(write).toHaveBeenCalledOnce()
+      await act(async () => finish())
+      expect((await write.mock.calls[0][0][0].data['text/plain']).size).toBe('current'.length)
+      expect(element.querySelector('pre')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    }
+  })
+
   it('retrieves one key per action, drops hidden values and ignores a late copy after rotation', async () => {
     const reveal = vi.fn().mockResolvedValue({ password: btoa('current') })
     const row = { ...secret, metadata: { ...secret.metadata, uid: 'id' }, data: { password: null, other: null } }

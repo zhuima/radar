@@ -674,7 +674,7 @@ When auth is enabled:
 
 ### Reading Secret values
 
-In the resource API, Secret lists and details keep the keys in `data` with each value set to `null`. Clients must never submit these placeholders as an edit. A Secret update or apply containing a null data value is rejected. To intentionally set an empty value use an empty string.
+In the resource API, Secret lists and details keep the keys in `data` with each value set to `null`. Names, labels and custom annotations remain visible. Keep credentials out of metadata. Clients must never submit these placeholders as an edit. A Secret update or apply containing a null data value is rejected. To intentionally set an empty value use an empty string.
 
 Reveal and Copy can request one key. **Reveal full YAML** and **Load all to edit** request all keys because the editor saves the complete manifest. Radar checks the caller's access and reads the current Secret through Kubernetes. A changed UID or resource version requires a refresh. The agent logs each request's identity, namespace, Secret name, scope and outcome without the values. Copying an already visible value happens locally.
 

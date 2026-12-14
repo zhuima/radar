@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,14 +25,14 @@ type secretRevealLimits struct {
 	users map[string]*rate.Limiter
 }
 
-func (l *secretRevealLimits) allow(user string) bool {
+func (l *secretRevealLimits) allow(user string) (allowed, atCapacity bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.users == nil {
 		l.users = make(map[string]*rate.Limiter)
 	}
 	if bucket := l.users[user]; bucket != nil {
-		return bucket.Allow()
+		return bucket.Allow(), false
 	}
 	const maxUsers = 4096
 	if len(l.users) >= maxUsers {
@@ -41,25 +42,31 @@ func (l *secretRevealLimits) allow(user string) bool {
 			}
 		}
 		if len(l.users) >= maxUsers {
-			return false
+			return false, true
 		}
 	}
 	l.users[user] = rate.NewLimiter(rate.Every(6*time.Second), 10)
-	return l.users[user].Allow()
+	return l.users[user].Allow(), false
 }
 
 // Apply the same budget to explicit reads from Secrets and Pod environment variables.
 func (s *Server) allowSecretReveal(w http.ResponseWriter, r *http.Request, audit *auth.AuditActionDetails) bool {
 	identity := ""
 	if user := auth.UserFromContext(r.Context()); user != nil {
-		if user.System || pkgauth.IsBackgroundUsername(user.Username) || user.Username == "" {
-			s.writeError(w, http.StatusForbidden, "Background identities cannot reveal Secret values")
+		identity = strings.TrimSpace(user.Username)
+		if user.System || identity == "" || pkgauth.IsReservedPrincipal(identity) || pkgauth.IsBackgroundUsername(identity) {
+			s.writeError(w, http.StatusForbidden, "Revealing Secret values requires a human identity")
 			return false
 		}
-		identity = user.Username
+	} else if s.requiresAuthenticatedIdentity(r) {
+		s.writeErrorFields(w, http.StatusUnauthorized, "An authenticated identity is required", map[string]string{"code": "identity_required"})
+		return false
 	}
-	if !s.secretReveals.allow(identity) {
+	if ok, full := s.secretReveals.allow(identity); !ok {
 		audit.Outcome = "rate-limited"
+		if full {
+			audit.Outcome = "limiter-full"
+		}
 		w.Header().Set("Retry-After", "6")
 		s.writeError(w, http.StatusTooManyRequests, "Too many Secret reveals. Wait before trying again.")
 		return false
@@ -90,17 +97,24 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 	if !s.allowSecretReveal(w, r, &audit) {
 		return
 	}
+	audit.Outcome = "unavailable"
 	if !s.requireConnectedOrSyncing(w, r) {
-		audit.Outcome = "unavailable"
 		return
 	}
 	conn := k8s.BoundOrCurrent(r.Context())
 	cache := readCache(conn)
 	if failure := s.preflightResourceGetFrom(r, cache, "secrets", ns, name, ""); failure != nil {
+		switch readStatusFor(failure.code) {
+		case http.StatusForbidden:
+			audit.Outcome = "denied"
+		case http.StatusNotFound:
+			audit.Outcome = "not-found"
+		}
 		s.writeReadFailure(w, "secrets", failure, nil)
 		return
 	}
 	if failure := outsideNamespacePin(conn, ns); failure != nil {
+		audit.Outcome = "outside-namespace-pin"
 		s.writeReadFailure(w, "secrets", failure, nil)
 		return
 	}
@@ -109,7 +123,6 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if current != cache {
-		audit.Outcome = "unavailable"
 		s.writeCollectionFailure(w, "secrets", errReadHandlesChanged)
 		return
 	}
@@ -140,7 +153,7 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 			audit.Outcome = "denied"
 			s.writeError(w, http.StatusForbidden, k8s.UserTokenRequiredMessage)
 		case apierrors.IsUnauthorized(err):
-			s.writeError(w, http.StatusUnauthorized, "Kubernetes authentication expired")
+			s.writeErrorFields(w, http.StatusUnauthorized, "Kubernetes authentication expired", map[string]string{"code": "identity_required"})
 		case live:
 			s.writeLiveSecretGetError(w, err, ns, name)
 		default:
@@ -149,7 +162,6 @@ func (s *Server) handleRevealSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if readCache(conn) != cache {
-		audit.Outcome = "unavailable"
 		s.writeCollectionFailure(w, "secrets", errReadHandlesChanged)
 		return
 	}

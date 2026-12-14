@@ -6,13 +6,38 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/skyhook-io/radar/internal/auth"
 )
+
+func TestSecretRevealRequiresHumanCaller(t *testing.T) {
+	s := &Server{}
+	s.cloudConnectCfg.CloudTunnelConfigured = true
+	for _, user := range []*auth.User{nil, {Username: "  "}, {Username: "system:anonymous"}, {Username: "alice", System: true}} {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		if user != nil {
+			req = req.WithContext(auth.ContextWithUser(req.Context(), user))
+		}
+		w := httptest.NewRecorder()
+		if s.allowSecretReveal(w, req, &auth.AuditActionDetails{}) {
+			t.Fatal("accepted a missing, reserved or background identity")
+		}
+		if user == nil {
+			if w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"identity_required"`) {
+				t.Errorf("missing identity response %d %s", w.Code, w.Body.String())
+			}
+		} else if w.Code != 403 {
+			t.Errorf("expected forbidden, got %d", w.Code)
+		}
+	}
+}
 
 func TestSecretReveal(t *testing.T) {
 	for _, mode := range []string{"live", "cached"} {

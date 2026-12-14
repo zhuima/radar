@@ -193,7 +193,11 @@ func rejectMaskedSecret(obj *unstructured.Unstructured, gvr schema.GroupVersionR
 	if gvr.Group != "" || gvr.Resource != "secrets" {
 		return nil
 	}
-	data, _ := obj.Object["data"].(map[string]any)
+	raw, present := obj.Object["data"]
+	if present && raw == nil {
+		return fmt.Errorf("invalid YAML: Secret data cannot be null. Use an explicit empty map to remove all keys")
+	}
+	data, _ := raw.(map[string]any)
 	for _, value := range data {
 		if value == nil {
 			return fmt.Errorf("invalid YAML: Secret data contains hidden or null values. Reveal the full Secret before editing")
